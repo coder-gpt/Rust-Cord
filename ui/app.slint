@@ -1,0 +1,58 @@
+import { Button, LineEdit, ListView, VerticalBox, HorizontalBox } from "std-widgets.slint";
+
+export component AppWindow inherits Window {
+    title: "Slint Discord";
+    preferred-width: 400px;
+    preferred-height: 720px;
+
+    in property <[string]> messages;
+    callback connect(string);
+    callback send(string, string);
+
+    VerticalBox {
+        Text {
+            text: "Discord bot test client";
+            font-size: 18px;
+            horizontal-alignment: center;
+        }
+
+        HorizontalBox {
+            token := LineEdit {
+                placeholder-text: "Bot token";
+                input-type: InputType.password;
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: "Connect";
+                clicked => { root.connect(token.text); }
+            }
+        }
+
+        ListView {
+            vertical-stretch: 1;
+            for m in root.messages: Text {
+                text: m;
+                wrap: word-wrap;
+            }
+        }
+
+        channel := LineEdit {
+            placeholder-text: "Channel ID (shown in [brackets] on each message)";
+            input-type: InputType.number;
+        }
+
+        HorizontalBox {
+            msg := LineEdit {
+                placeholder-text: "Message";
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: "Send";
+                clicked => {
+                    root.send(channel.text, msg.text);
+                    msg.text = "";
+                }
+            }
+        }
+    }
+}
