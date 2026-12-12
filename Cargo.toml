@@ -1,5 +1,5 @@
 [package]
-name = "slint_discord"
+name = "pebble"
 version = "0.1.0"
 edition = "2021"
 
@@ -9,27 +9,29 @@ crate-type = ["cdylib", "rlib"]
 path = "src/lib.rs"
 
 [[bin]]
-name = "slint_discord_desktop"
+name = "pebble_desktop"
 path = "src/main.rs"
 
 [dependencies]
 slint = { version = "1", features = ["backend-android-activity-06"] }
-serenity = { version = "0.12", default-features = false, features = ["default_no_backend", "rustls_backend"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
 [build-dependencies]
 slint-build = "1"
 
-# Optimise the debug profile: the APK is debug-signed (fine for testing),
-# but unoptimised Rust is slow and huge.
+# The APK is debug-signed (fine for testing), but unoptimised Rust is slow and huge.
 [profile.dev]
 opt-level = 2
 debug = false
 
 # ---- Android packaging (cargo-apk) ----
 [package.metadata.android]
-package = "com.example.slintdiscord"
-apk_name = "SlintDiscord"
+package = "com.example.pebble"
+apk_name = "Pebble"
 build_targets = ["aarch64-linux-android"]
 
 [package.metadata.android.sdk]
@@ -37,7 +39,7 @@ min_sdk_version = 24
 target_sdk_version = 34
 
 [package.metadata.android.application]
-label = "Slint Discord"
+label = "Pebble"
 
 [[package.metadata.android.uses_permission]]
 name = "android.permission.INTERNET"

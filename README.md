@@ -1,35 +1,65 @@
-# Slint Discord (test client)
+# Pebble
 
-A minimal Discord client in Rust using Slint for the UI and serenity for the
-Gateway and REST API. It logs in with a **bot token** (not a user account).
+A fan-made, Discord-style chat app written in Rust. It has its own accounts,
+servers and channels. It does not connect to Discord and is not affiliated with it.
 
-## Discord setup
+- `server/`  the backend (axum + SQLite): accounts, servers, invites, channels, messages
+- `src/`, `ui/`  the app (Slint UI), builds for desktop and Android
 
-1. Go to https://discord.com/developers/applications and create an application.
-2. Bot tab: reset/copy the token, and turn on **Message Content Intent**.
-3. OAuth2 > URL Generator: scope `bot`, permissions View Channels, Send Messages,
-   Read Message History. Open the URL and add the bot to a test server.
+## What it does
 
-## Run on desktop (fast iteration)
+- Create an account and log in (passwords are hashed with Argon2)
+- Home page with your servers, plus Create a server and Join a server
+- Server rail on the left, channel list, members list, invite codes
+- Owners can add channels and delete the server; members can leave
+- Text chat with avatars, timestamps, auto-scroll and deleting your own messages
+- New messages arrive within about 1.5 seconds (polling)
 
-    cargo run --bin slint_discord_desktop
+Not included yet: direct messages and friends, voice, images and files, reactions,
+roles, real-time WebSockets, staying logged in after closing the app, push notifications.
 
-Paste the bot token, press Connect. Incoming messages show as
-`[channel_id] author: text`. Copy a channel ID into the Channel ID box to send.
+## 1. Run the server
 
-## Build the APK with GitHub Actions
+You need the server running somewhere your phone can reach.
+
+In a GitHub Codespace (easiest):
+
+    cd server
+    cargo run --release
+
+Then open the **Ports** tab, find port 3000, right-click it, set **Port Visibility**
+to **Public**, and copy its address (https://something-3000.app.github.dev).
+Keep the codespace running while you test. Your data lives in `server/pebble.db`.
+
+On your own computer:
+
+    cd server && cargo run --release
+
+and use `http://YOUR-LAN-IP:3000` in the app (phone and computer on the same Wi-Fi).
+
+Settings (environment variables): `PORT` (default 3000), `PEBBLE_DB` (default `pebble.db`).
+
+The server has no rate limiting and no TLS of its own. It is meant for testing
+with friends, not for the open internet as-is.
+
+## 2. Try the app on desktop first
+
+    cargo run --bin pebble_desktop
+
+Enter the server address, pick a username and password, and press Create account.
+
+## 3. Build the APK with GitHub Actions
 
 1. Push this folder to a GitHub repo.
-2. Open the **Actions** tab > **Build APK** > **Run workflow**.
-3. When it finishes, download the `slint-discord-apk` artifact (a zip containing the APK).
+2. Open **Actions > Build APK > Run workflow**.
+3. Download the `slint-discord-apk` artifact when it finishes (a zip containing the APK).
 
-The workflow only runs when you start it by hand. Pushing commits does not trigger it.
+The workflow only runs when you start it by hand. Commits never trigger it.
+The APK is debug-signed, fine for installing on your own phone.
 
-The APK is debug-signed, which is fine for installing on your own phone for testing
-(you may need to allow installs from unknown sources).
+## Using it
 
-## Notes
-
-- Target is arm64 (aarch64) only, which covers nearly all modern phones. Add more
-  targets to `build_targets` in `Cargo.toml` (and to the workflow) if you need them.
-- The token is typed into the app each launch and is not stored.
+- Log in with the server address, then tap **Create account**, or **Log in** next time.
+- The **+** button on the left creates or joins a server. Share the invite code
+  (server name > ... > invite code) with friends so they can join.
+- Tap a channel to open the chat. The back arrow returns to the channel list.

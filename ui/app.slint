@@ -1,56 +1,843 @@
-import { Button, LineEdit, ListView, VerticalBox, HorizontalBox } from "std-widgets.slint";
+import { LineEdit, ScrollView } from "std-widgets.slint";
 
-export component AppWindow inherits Window {
-    title: "Slint Discord";
-    preferred-width: 400px;
-    preferred-height: 720px;
+export struct ServerItem {
+    id: int,
+    name: string,
+    initial: string,
+    invite: string,
+    is-owner: bool,
+    avatar: color,
+}
 
-    in property <[string]> messages;
-    callback connect(string);
-    callback send(string, string);
+export struct ChannelItem {
+    id: int,
+    name: string,
+}
 
-    VerticalBox {
-        Text {
-            text: "Discord bot test client";
-            font-size: 18px;
-            horizontal-alignment: center;
-        }
+export struct MemberItem {
+    id: int,
+    name: string,
+    initial: string,
+    avatar: color,
+}
 
-        HorizontalBox {
-            token := LineEdit {
-                placeholder-text: "Bot token";
+export struct MessageItem {
+    id: int,
+    author: string,
+    initial: string,
+    text: string,
+    time: string,
+    mine: bool,
+    avatar: color,
+}
+
+global Theme {
+    out property <color> rail: #1a1b20;
+    out property <color> panel: #24262c;
+    out property <color> chat: #2c2f36;
+    out property <color> field: #383b44;
+    out property <color> accent: #7a6cff;
+    out property <color> text: #eceef2;
+    out property <color> muted: #9aa0ad;
+    out property <color> danger: #e5484d;
+    out property <color> good: #3fbf7f;
+}
+
+component Avatar inherits Rectangle {
+    in property <string> initial;
+    in property <color> tint;
+    in property <length> size: 40px;
+    width: size;
+    height: size;
+    border-radius: size / 2;
+    background: tint;
+    Text {
+        text: root.initial;
+        color: white;
+        font-weight: 700;
+        font-size: root.size * 0.45;
+        width: 100%;
+        height: 100%;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component Btn inherits Rectangle {
+    in property <string> label;
+    in property <color> fill: Theme.accent;
+    callback clicked;
+    height: 44px;
+    border-radius: 8px;
+    background: ta.pressed ? root.fill.darker(0.25) : root.fill;
+    Text {
+        text: root.label;
+        color: white;
+        font-weight: 600;
+        width: 100%;
+        height: 100%;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component Caption inherits Text {
+    color: Theme.muted;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+component LoginScreen inherits Rectangle {
+    in property <string> error;
+    in property <bool> busy;
+    callback login(string, string, string);
+    callback register(string, string, string);
+    background: Theme.chat;
+
+    ScrollView {
+        VerticalLayout {
+            padding: 24px;
+            spacing: 10px;
+            alignment: center;
+
+            Text {
+                text: "Pebble";
+                font-size: 38px;
+                font-weight: 800;
+                color: Theme.text;
+                horizontal-alignment: center;
+            }
+            Text {
+                text: "A fan-made chat app. Not affiliated with Discord.";
+                color: Theme.muted;
+                font-size: 12px;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+            Rectangle { height: 10px; }
+
+            Caption { text: "SERVER ADDRESS"; }
+            url := LineEdit { placeholder-text: "https://your-server.app.github.dev"; }
+            Caption { text: "USERNAME"; }
+            user := LineEdit { placeholder-text: "username"; }
+            Caption { text: "PASSWORD"; }
+            pass := LineEdit {
+                placeholder-text: "password";
                 input-type: InputType.password;
-                horizontal-stretch: 1;
             }
-            Button {
-                text: "Connect";
-                clicked => { root.connect(token.text); }
-            }
-        }
 
-        ListView {
-            vertical-stretch: 1;
-            for m in root.messages: Text {
-                text: m;
+            if root.error != "": Text {
+                text: root.error;
+                color: Theme.danger;
                 wrap: word-wrap;
             }
-        }
 
-        channel := LineEdit {
-            placeholder-text: "Channel ID (shown in [brackets] on each message)";
-            input-type: InputType.number;
-        }
-
-        HorizontalBox {
-            msg := LineEdit {
-                placeholder-text: "Message";
-                horizontal-stretch: 1;
-            }
-            Button {
-                text: "Send";
+            Btn {
+                label: root.busy ? "Please wait..." : "Log in";
                 clicked => {
-                    root.send(channel.text, msg.text);
-                    msg.text = "";
+                    if (!root.busy) { root.login(url.text, user.text, pass.text); }
+                }
+            }
+            Btn {
+                label: "Create account";
+                fill: Theme.field;
+                clicked => {
+                    if (!root.busy) { root.register(url.text, user.text, pass.text); }
+                }
+            }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "Pebble";
+    preferred-width: 400px;
+    preferred-height: 760px;
+    background: Theme.chat;
+
+    in property <int> screen: 0;
+    in property <string> error-text;
+    in property <bool> busy;
+    in-out property <string> notice;
+    in property <string> username;
+
+    in property <[ServerItem]> servers;
+    in-out property <int> selected-server: -1;
+    in property <string> server-name;
+    in property <string> server-invite;
+    in property <bool> server-owner;
+    in property <[ChannelItem]> channels;
+    in property <[MemberItem]> members;
+
+    in-out property <bool> in-chat: false;
+    in-out property <string> channel-title;
+    in property <[MessageItem]> messages;
+
+    // 0 none, 1 add-chooser, 2 create server, 3 join server,
+    // 4 create channel, 5 server options, 6 members
+    in-out property <int> dialog: 0;
+
+    callback login(string, string, string);
+    callback register(string, string, string);
+    callback logout();
+    callback select-server(int);
+    callback select-channel(int);
+    callback create-server(string);
+    callback join-server(string);
+    callback create-channel(string);
+    callback leave-server();
+    callback send-message(string);
+    callback delete-message(int);
+
+    if root.screen == 0: LoginScreen {
+        width: parent.width;
+        height: parent.height;
+        error: root.error-text;
+        busy: root.busy;
+        login(u, n, p) => { root.login(u, n, p); }
+        register(u, n, p) => { root.register(u, n, p); }
+    }
+
+    if root.screen == 1: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: Theme.panel;
+
+        HorizontalLayout {
+            // ---------- server rail ----------
+            Rectangle {
+                width: 68px;
+                background: Theme.rail;
+                ScrollView {
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 10px;
+                        alignment: start;
+
+                        Rectangle {
+                            height: 48px;
+                            background: root.selected-server == -1 ? Theme.accent : Theme.field;
+                            border-radius: root.selected-server == -1 ? 16px : 24px;
+                            Text {
+                                text: "H";
+                                color: white;
+                                font-weight: 700;
+                                width: 100%;
+                                height: 100%;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            TouchArea {
+                                clicked => {
+                                    root.selected-server = -1;
+                                    root.select-server(-1);
+                                }
+                            }
+                        }
+
+                        for s in root.servers: Rectangle {
+                            height: 48px;
+                            background: s.avatar;
+                            border-radius: root.selected-server == s.id ? 16px : 24px;
+                            Text {
+                                text: s.initial;
+                                color: white;
+                                font-weight: 700;
+                                font-size: 18px;
+                                width: 100%;
+                                height: 100%;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            TouchArea {
+                                clicked => {
+                                    root.selected-server = s.id;
+                                    root.select-server(s.id);
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 48px;
+                            background: Theme.field;
+                            border-radius: 24px;
+                            Text {
+                                text: "+";
+                                color: Theme.good;
+                                font-size: 26px;
+                                font-weight: 700;
+                                width: 100%;
+                                height: 100%;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            TouchArea {
+                                clicked => { root.dialog = 1; }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---------- side panel ----------
+            VerticalLayout {
+                horizontal-stretch: 1;
+
+                if root.notice != "": Rectangle {
+                    height: 40px;
+                    background: Theme.danger;
+                    Text {
+                        text: root.notice;
+                        color: white;
+                        font-size: 12px;
+                        width: 100%;
+                        height: 100%;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    TouchArea {
+                        clicked => { root.notice = ""; }
+                    }
+                }
+
+                // Home page
+                if root.selected-server == -1: VerticalLayout {
+                    vertical-stretch: 1;
+                    padding: 16px;
+                    spacing: 12px;
+
+                    Text {
+                        text: "Home";
+                        font-size: 26px;
+                        font-weight: 800;
+                        color: Theme.text;
+                    }
+                    Text {
+                        text: "Welcome back, " + root.username;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                    }
+                    Btn {
+                        label: "Create a server";
+                        clicked => { root.dialog = 2; }
+                    }
+                    Btn {
+                        label: "Join a server";
+                        fill: Theme.field;
+                        clicked => { root.dialog = 3; }
+                    }
+                    Caption { text: "YOUR SERVERS"; }
+
+                    ScrollView {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            spacing: 8px;
+                            alignment: start;
+
+                            if root.servers.length == 0: Text {
+                                text: "You're not in any servers yet. Create one, or join with an invite code.";
+                                color: Theme.muted;
+                                wrap: word-wrap;
+                            }
+
+                            for s in root.servers: Rectangle {
+                                height: 56px;
+                                background: Theme.field;
+                                border-radius: 8px;
+                                HorizontalLayout {
+                                    padding: 8px;
+                                    spacing: 12px;
+                                    Avatar {
+                                        initial: s.initial;
+                                        tint: s.avatar;
+                                        size: 40px;
+                                    }
+                                    Text {
+                                        text: s.name;
+                                        color: Theme.text;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                        horizontal-stretch: 1;
+                                    }
+                                }
+                                TouchArea {
+                                    clicked => {
+                                        root.selected-server = s.id;
+                                        root.select-server(s.id);
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Btn {
+                        label: "Log out";
+                        fill: Theme.danger;
+                        clicked => { root.logout(); }
+                    }
+                }
+
+                // A server: channel list
+                if root.selected-server != -1: VerticalLayout {
+                    vertical-stretch: 1;
+
+                    Rectangle {
+                        height: 56px;
+                        background: Theme.panel;
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 4px;
+                            Text {
+                                text: root.server-name;
+                                font-size: 18px;
+                                font-weight: 700;
+                                color: Theme.text;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+                            Rectangle {
+                                width: 52px;
+                                Text {
+                                    text: "...";
+                                    color: Theme.text;
+                                    font-size: 20px;
+                                    font-weight: 700;
+                                    width: 100%;
+                                    height: 100%;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                TouchArea {
+                                    clicked => { root.dialog = 5; }
+                                }
+                            }
+                        }
+                    }
+
+                    ScrollView {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 4px;
+                            alignment: start;
+
+                            Caption { text: "TEXT CHANNELS"; }
+
+                            for c in root.channels: Rectangle {
+                                height: 44px;
+                                border-radius: 6px;
+                                background: cta.pressed ? Theme.field : transparent;
+                                Text {
+                                    text: "#  " + c.name;
+                                    color: Theme.text;
+                                    x: 10px;
+                                    height: 100%;
+                                    vertical-alignment: center;
+                                }
+                                cta := TouchArea {
+                                    clicked => {
+                                        root.channel-title = c.name;
+                                        root.in-chat = true;
+                                        root.select-channel(c.id);
+                                    }
+                                }
+                            }
+
+                            if root.server-owner: Rectangle {
+                                height: 44px;
+                                border-radius: 6px;
+                                background: acta.pressed ? Theme.field : transparent;
+                                Text {
+                                    text: "+  Add channel";
+                                    color: Theme.good;
+                                    x: 10px;
+                                    height: 100%;
+                                    vertical-alignment: center;
+                                }
+                                acta := TouchArea {
+                                    clicked => { root.dialog = 4; }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 64px;
+                        background: Theme.rail;
+                        HorizontalLayout {
+                            padding: 10px;
+                            Btn {
+                                label: "Members (" + root.members.length + ")";
+                                fill: Theme.field;
+                                clicked => { root.dialog = 6; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---------- chat view (covers everything) ----------
+        if root.in-chat: Rectangle {
+            width: parent.width;
+            height: parent.height;
+            background: Theme.chat;
+
+            VerticalLayout {
+                Rectangle {
+                    height: 56px;
+                    background: Theme.panel;
+                    HorizontalLayout {
+                        padding-right: 8px;
+                        Rectangle {
+                            width: 52px;
+                            Text {
+                                text: "<";
+                                color: Theme.text;
+                                font-size: 24px;
+                                font-weight: 700;
+                                width: 100%;
+                                height: 100%;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            TouchArea {
+                                clicked => {
+                                    root.in-chat = false;
+                                    root.select-channel(-1);
+                                }
+                            }
+                        }
+                        Text {
+                            text: "# " + root.channel-title;
+                            color: Theme.text;
+                            font-size: 17px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                        Rectangle {
+                            width: 84px;
+                            Text {
+                                text: "Members";
+                                color: Theme.muted;
+                                font-size: 13px;
+                                font-weight: 600;
+                                width: 100%;
+                                height: 100%;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            TouchArea {
+                                clicked => { root.dialog = 6; }
+                            }
+                        }
+                    }
+                }
+
+                msgs := ScrollView {
+                    vertical-stretch: 1;
+                    changed content-height => {
+                        self.content-y = min(0px, self.height - self.content-height);
+                    }
+
+                    VerticalLayout {
+                        padding: 8px;
+                        spacing: 6px;
+                        alignment: start;
+
+                        if root.messages.length == 0: Text {
+                            text: "No messages yet. Say hello!";
+                            color: Theme.muted;
+                            horizontal-alignment: center;
+                        }
+
+                        for m in root.messages: HorizontalLayout {
+                            spacing: 10px;
+                            VerticalLayout {
+                                alignment: start;
+                                Avatar {
+                                    initial: m.initial;
+                                    tint: m.avatar;
+                                    size: 38px;
+                                }
+                            }
+                            VerticalLayout {
+                                spacing: 2px;
+                                horizontal-stretch: 1;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: m.author;
+                                        color: m.mine ? Theme.accent : Theme.text;
+                                        font-weight: 700;
+                                    }
+                                    Text {
+                                        text: m.time;
+                                        color: Theme.muted;
+                                        font-size: 11px;
+                                        vertical-alignment: center;
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    if m.mine: Rectangle {
+                                        width: 56px;
+                                        Text {
+                                            text: "delete";
+                                            color: Theme.danger;
+                                            font-size: 11px;
+                                            width: 100%;
+                                            height: 100%;
+                                            horizontal-alignment: right;
+                                            vertical-alignment: center;
+                                        }
+                                        TouchArea {
+                                            clicked => { root.delete-message(m.id); }
+                                        }
+                                    }
+                                }
+                                Text {
+                                    text: m.text;
+                                    color: Theme.text;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 68px;
+                    background: Theme.panel;
+                    HorizontalLayout {
+                        padding: 10px;
+                        spacing: 8px;
+                        msg := LineEdit {
+                            placeholder-text: "Message #" + root.channel-title;
+                            horizontal-stretch: 1;
+                            accepted(t) => {
+                                root.send-message(t);
+                                self.text = "";
+                            }
+                        }
+                        Rectangle {
+                            width: 68px;
+                            border-radius: 8px;
+                            background: Theme.accent;
+                            Text {
+                                text: "Send";
+                                color: white;
+                                font-weight: 600;
+                                width: 100%;
+                                height: 100%;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            TouchArea {
+                                clicked => {
+                                    root.send-message(msg.text);
+                                    msg.text = "";
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---------- dialogs ----------
+        if root.dialog != 0: Rectangle {
+            width: parent.width;
+            height: parent.height;
+            background: #000000aa;
+
+            TouchArea {
+                clicked => { root.dialog = 0; }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                padding: 24px;
+
+                Rectangle {
+                    background: Theme.panel;
+                    border-radius: 14px;
+                    TouchArea { }
+
+                    if root.dialog == 1: VerticalLayout {
+                        padding: 18px;
+                        spacing: 10px;
+                        Text {
+                            text: "Add a server";
+                            color: Theme.text;
+                            font-size: 20px;
+                            font-weight: 700;
+                        }
+                        Btn {
+                            label: "Create my own";
+                            clicked => { root.dialog = 2; }
+                        }
+                        Btn {
+                            label: "Join with an invite code";
+                            fill: Theme.field;
+                            clicked => { root.dialog = 3; }
+                        }
+                        Btn {
+                            label: "Cancel";
+                            fill: Theme.rail;
+                            clicked => { root.dialog = 0; }
+                        }
+                    }
+
+                    if root.dialog == 2: VerticalLayout {
+                        padding: 18px;
+                        spacing: 10px;
+                        Text {
+                            text: "Create a server";
+                            color: Theme.text;
+                            font-size: 20px;
+                            font-weight: 700;
+                        }
+                        Caption { text: "SERVER NAME"; }
+                        sname := LineEdit { placeholder-text: "My cool server"; }
+                        Btn {
+                            label: "Create";
+                            clicked => {
+                                root.create-server(sname.text);
+                                root.dialog = 0;
+                            }
+                        }
+                        Btn {
+                            label: "Cancel";
+                            fill: Theme.rail;
+                            clicked => { root.dialog = 0; }
+                        }
+                    }
+
+                    if root.dialog == 3: VerticalLayout {
+                        padding: 18px;
+                        spacing: 10px;
+                        Text {
+                            text: "Join a server";
+                            color: Theme.text;
+                            font-size: 20px;
+                            font-weight: 700;
+                        }
+                        Caption { text: "INVITE CODE"; }
+                        jcode := LineEdit { placeholder-text: "AB12CD34"; }
+                        Btn {
+                            label: "Join";
+                            clicked => {
+                                root.join-server(jcode.text);
+                                root.dialog = 0;
+                            }
+                        }
+                        Btn {
+                            label: "Cancel";
+                            fill: Theme.rail;
+                            clicked => { root.dialog = 0; }
+                        }
+                    }
+
+                    if root.dialog == 4: VerticalLayout {
+                        padding: 18px;
+                        spacing: 10px;
+                        Text {
+                            text: "Add a channel";
+                            color: Theme.text;
+                            font-size: 20px;
+                            font-weight: 700;
+                        }
+                        Caption { text: "CHANNEL NAME"; }
+                        cname := LineEdit { placeholder-text: "new-channel"; }
+                        Btn {
+                            label: "Create channel";
+                            clicked => {
+                                root.create-channel(cname.text);
+                                root.dialog = 0;
+                            }
+                        }
+                        Btn {
+                            label: "Cancel";
+                            fill: Theme.rail;
+                            clicked => { root.dialog = 0; }
+                        }
+                    }
+
+                    if root.dialog == 5: VerticalLayout {
+                        padding: 18px;
+                        spacing: 10px;
+                        Text {
+                            text: root.server-name;
+                            color: Theme.text;
+                            font-size: 20px;
+                            font-weight: 700;
+                            overflow: elide;
+                        }
+                        Caption { text: "INVITE CODE (share it so friends can join)"; }
+                        LineEdit {
+                            text: root.server-invite;
+                            read-only: true;
+                        }
+                        Btn {
+                            label: root.server-owner ? "Delete server" : "Leave server";
+                            fill: Theme.danger;
+                            clicked => {
+                                root.leave-server();
+                                root.dialog = 0;
+                            }
+                        }
+                        Btn {
+                            label: "Close";
+                            fill: Theme.rail;
+                            clicked => { root.dialog = 0; }
+                        }
+                    }
+
+                    if root.dialog == 6: VerticalLayout {
+                        padding: 18px;
+                        spacing: 10px;
+                        Text {
+                            text: "Members (" + root.members.length + ")";
+                            color: Theme.text;
+                            font-size: 20px;
+                            font-weight: 700;
+                        }
+                        ScrollView {
+                            height: min(root.members.length * 50px + 8px, 340px);
+                            VerticalLayout {
+                                spacing: 6px;
+                                alignment: start;
+                                for mem in root.members: HorizontalLayout {
+                                    spacing: 12px;
+                                    height: 44px;
+                                    Avatar {
+                                        initial: mem.initial;
+                                        tint: mem.avatar;
+                                        size: 38px;
+                                    }
+                                    Text {
+                                        text: mem.name;
+                                        color: Theme.text;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                        horizontal-stretch: 1;
+                                    }
+                                }
+                            }
+                        }
+                        Btn {
+                            label: "Close";
+                            fill: Theme.rail;
+                            clicked => { root.dialog = 0; }
+                        }
+                    }
                 }
             }
         }
