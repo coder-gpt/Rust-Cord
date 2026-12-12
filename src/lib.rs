@@ -590,17 +590,19 @@ pub fn run() {
     let ui = AppWindow::new().expect("failed to create window");
     clear_models(&ui);
 
-    // Hide the Android navigation buttons; re-applied every few seconds because the
-    // keyboard and some gestures can bring them back.
+    // Hide the Android navigation buttons once, shortly after start-up.
     #[cfg(target_os = "android")]
     let _immersive = {
         let timer = slint::Timer::default();
         timer.start(
-            slint::TimerMode::Repeated,
-            Duration::from_secs(3),
+            slint::TimerMode::SingleShot,
+            Duration::from_millis(1500),
             move || {
                 if let Some((vm, activity)) = ANDROID_PTRS.get() {
-                    let _ = android_ui::hide_system_ui(*vm as *mut _, *activity as *mut _);
+                    // Never let this cosmetic feature take the app down.
+                    let _ = std::panic::catch_unwind(|| {
+                        let _ = android_ui::hide_system_ui(*vm as *mut _, *activity as *mut _);
+                    });
                 }
             },
         );

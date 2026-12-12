@@ -27,7 +27,7 @@ pub fn hide_system_ui(vm: *mut c_void, activity: *mut c_void) -> jni::errors::Re
 
     // A local frame frees the temporary Java references after every call, so running this
     // repeatedly can't exhaust the reference table.
-    env.with_local_frame(16, |env| -> jni::errors::Result<()> {
+    let result = env.with_local_frame(16, |env| -> jni::errors::Result<()> {
         let window = env
             .call_method(&activity, "getWindow", "()Landroid/view/Window;", &[])?
             .l()?;
@@ -36,5 +36,10 @@ pub fn hide_system_ui(vm: *mut c_void, activity: *mut c_void) -> jni::errors::Re
             .l()?;
         env.call_method(&decor, "setSystemUiVisibility", "(I)V", &[JValue::Int(FLAGS)])?;
         Ok(())
-    })
+    });
+    // A Java exception left pending would crash the app on the next JNI call.
+    if env.exception_check().unwrap_or(false) {
+        let _ = env.exception_clear();
+    }
+    result
 }
