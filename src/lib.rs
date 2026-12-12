@@ -1,11 +1,12 @@
+mod android_ui;
 mod api;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use slint::{Color, ComponentHandle, Model, ModelRc, VecModel, Weak};
+use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 
-use api::{Api, Channel, Member, Msg, Server, User};
+use api::{AdminServer, AdminStats, AdminUser, Api, Channel, Member, Msg, Server, User};
 
 slint::include_modules!();
 
@@ -27,6 +28,28 @@ struct Ctx {
 
 // ---------- small helpers ----------
 
+/// Avatar colors. Keep in the same order as `palette` in ui/app.slint.
+const PALETTE: [(u8, u8, u8); 7] = [
+    (0x7a, 0x6c, 0xff),
+    (0xe0, 0x6c, 0x9f),
+    (0x2f, 0x9e, 0x8f),
+    (0xe0, 0x8a, 0x3c),
+    (0x4a, 0x90, 0xe2),
+    (0x8e, 0x5c, 0xc8),
+    (0x5b, 0xa8, 0x4f),
+];
+
+/// `color >= 0` is the color the user picked; otherwise one is derived from their id.
+fn tint(id: i64, color: i64) -> Color {
+    let idx = if color >= 0 {
+        color as usize
+    } else {
+        id.unsigned_abs() as usize
+    } % PALETTE.len();
+    let (r, g, b) = PALETTE[idx];
+    Color::from_rgb_u8(r, g, b)
+}
+
 fn initial(s: &str) -> String {
     s.chars()
         .next()
@@ -34,18 +57,12 @@ fn initial(s: &str) -> String {
         .unwrap_or_else(|| "?".into())
 }
 
-fn tint(id: i64) -> Color {
-    const PALETTE: [(u8, u8, u8); 7] = [
-        (0x7a, 0x6c, 0xff),
-        (0xe0, 0x6c, 0x9f),
-        (0x2f, 0x9e, 0x8f),
-        (0xe0, 0x8a, 0x3c),
-        (0x4a, 0x90, 0xe2),
-        (0x8e, 0x5c, 0xc8),
-        (0x5b, 0xa8, 0x4f),
-    ];
-    let (r, g, b) = PALETTE[(id.unsigned_abs() as usize) % PALETTE.len()];
-    Color::from_rgb_u8(r, g, b)
+fn shown_name(display: &str, username: &str) -> String {
+    if display.trim().is_empty() {
+        username.to_string()
+    } else {
+        display.to_string()
+    }
 }
 
 fn fmt_time(ts: i64) -> String {
@@ -69,19 +86,33 @@ fn server_item(s: &Server, me: i64) -> ServerItem {
         initial: initial(&s.name).into(),
         invite: s.invite_code.clone().into(),
         is_owner: s.owner_id == me,
-        avatar: tint(s.id),
+        avatar: tint(s.id, -1),
     }
 }
 
 fn message_item(m: &Msg, me: i64) -> MessageItem {
+    let name = shown_name(&m.display_name, &m.username);
     MessageItem {
         id: m.id as i32,
-        author: m.username.clone().into(),
-        initial: initial(&m.username).into(),
+        initial: initial(&name).into(),
+        author: name.into(),
         text: m.content.clone().into(),
         time: fmt_time(m.created_at).into(),
         mine: m.user_id == me,
-        avatar: tint(m.user_id),
+        avatar: tint(m.user_id, m.color),
+    }
+}
+
+fn member_item(m: &Member) -> MemberItem {
+    let name = shown_name(&m.display_name, &m.username);
+    MemberItem {
+        id: m.id as i32,
+        initial: initial(&name).into(),
+        name: name.into(),
+        username: m.username.clone().into(),
+        status: m.status.clone().into(),
+        bio: m.bio.clone().into(),
+        avatar: tint(m.id, m.color),
     }
 }
 
@@ -111,21 +142,71 @@ fn set_channels_and_members(ui: &AppWindow, channels: &[Channel], members: &[Mem
             name: c.name.clone().into(),
         })
         .collect();
-    let mem: Vec<MemberItem> = members
-        .iter()
-        .map(|m| MemberItem {
-            id: m.id as i32,
-            name: m.username.clone().into(),
-            initial: initial(&m.username).into(),
-            avatar: tint(m.id),
-        })
-        .collect();
+    let mem: Vec<MemberItem> = members.iter().map(member_item).collect();
     ui.set_channels(ModelRc::new(VecModel::from(ch)));
     ui.set_members(ModelRc::new(VecModel::from(mem)));
 }
 
+fn apply_profile(ui: &AppWindow, u: &User) {
+    let name = shown_name(&u.display_name, &u.username);
+    ui.set_username(u.username.clone().into());
+    ui.set_my_initial(initial(&name).into());
+    ui.set_my_display(name.into());
+    ui.set_my_status(u.status.clone().into());
+    ui.set_my_bio(u.bio.clone().into());
+    ui.set_my_color(u.color as i32);
+    ui.set_my_avatar(tint(u.id, u.color));
+    ui.set_is_admin(u.is_admin);
+}
+
+fn set_admin_lists(
+    ui: &AppWindow,
+    stats: &AdminStats,
+    users: &[AdminUser],
+    servers: &[AdminServer],
+) {
+    ui.set_admin_stats(
+        format!(
+            "{} users | {} servers | {} channels | {} messages",
+            stats.users, stats.servers, stats.channels, stats.messages
+        )
+        .into(),
+    );
+    let u: Vec<AdminUserItem> = users
+        .iter()
+        .map(|u| AdminUserItem {
+            id: u.id as i32,
+            username: u.username.clone().into(),
+            display: shown_name(&u.display_name, &u.username).into(),
+            is_admin: u.is_admin,
+        })
+        .collect();
+    let s: Vec<AdminServerItem> = servers
+        .iter()
+        .map(|s| AdminServerItem {
+            id: s.id as i32,
+            name: s.name.clone().into(),
+            owner: s.owner.clone().into(),
+            members: s.members as i32,
+            invite: s.invite_code.clone().into(),
+        })
+        .collect();
+    ui.set_admin_users(ModelRc::new(VecModel::from(u)));
+    ui.set_admin_servers(ModelRc::new(VecModel::from(s)));
+}
+
 fn notice(ui: &Ui, msg: String) {
-    let _ = ui.upgrade_in_event_loop(move |ui| ui.set_notice(msg.into()));
+    let _ = ui.upgrade_in_event_loop(move |ui| {
+        ui.set_notice_ok(false);
+        ui.set_notice(msg.into());
+    });
+}
+
+fn notice_ok(ui: &Ui, msg: String) {
+    let _ = ui.upgrade_in_event_loop(move |ui| {
+        ui.set_notice_ok(true);
+        ui.set_notice(msg.into());
+    });
 }
 
 fn get_api(ctx: &Shared) -> Option<(Api, User)> {
@@ -133,9 +214,25 @@ fn get_api(ctx: &Shared) -> Option<(Api, User)> {
     Some((c.api.clone()?, c.me.clone()?))
 }
 
+fn clear_models(ui: &AppWindow) {
+    ui.set_servers(ModelRc::new(VecModel::<ServerItem>::default()));
+    ui.set_channels(ModelRc::new(VecModel::<ChannelItem>::default()));
+    ui.set_members(ModelRc::new(VecModel::<MemberItem>::default()));
+    ui.set_messages(ModelRc::new(VecModel::<MessageItem>::default()));
+    ui.set_admin_users(ModelRc::new(VecModel::<AdminUserItem>::default()));
+    ui.set_admin_servers(ModelRc::new(VecModel::<AdminServerItem>::default()));
+}
+
 // ---------- async actions ----------
 
-async fn do_auth(ui: Ui, ctx: Shared, register: bool, url: String, username: String, password: String) {
+async fn do_auth(
+    ui: Ui,
+    ctx: Shared,
+    register: bool,
+    url: String,
+    username: String,
+    password: String,
+) {
     if url.trim().is_empty() || username.trim().is_empty() || password.is_empty() {
         let _ = ui.upgrade_in_event_loop(|ui| {
             ui.set_error_text("Fill in the server address, username and password".into());
@@ -165,16 +262,17 @@ async fn do_auth(ui: Ui, ctx: Shared, register: bool, url: String, username: Str
                 c.last_msg = 0;
                 c.generation
             };
-            let name = auth.user.username.clone();
+            let user = auth.user.clone();
             let _ = ui.upgrade_in_event_loop(move |ui| {
-                ui.set_username(name.into());
+                apply_profile(&ui, &user);
+                clear_models(&ui);
                 ui.set_error_text("".into());
                 ui.set_notice("".into());
                 ui.set_busy(false);
                 ui.set_selected_server(-1);
                 ui.set_in_chat(false);
+                ui.set_in_admin(false);
                 ui.set_dialog(0);
-                ui.set_servers(ModelRc::new(VecModel::<ServerItem>::default()));
                 ui.set_screen(1);
             });
             refresh_servers(&ui, &ctx).await;
@@ -392,6 +490,69 @@ async fn leave_or_delete_server(ui: Ui, ctx: Shared) {
     }
 }
 
+async fn save_profile(ui: Ui, ctx: Shared, display: String, status: String, bio: String, color: i64) {
+    let Some((api, _)) = get_api(&ctx) else { return };
+    match api
+        .update_profile(display.trim(), status.trim(), bio.trim(), color)
+        .await
+    {
+        Ok(user) => {
+            ctx.lock().unwrap().me = Some(user.clone());
+            let _ = ui.upgrade_in_event_loop(move |ui| apply_profile(&ui, &user));
+            notice_ok(&ui, "Profile saved".into());
+            // refresh names and colors already on screen
+            let (server, channel) = {
+                let c = ctx.lock().unwrap();
+                (c.server_id, c.channel_id)
+            };
+            if let Some(sid) = server {
+                load_server(&ui, &ctx, sid).await;
+            }
+            if let Some(ch) = channel {
+                load_channel(ui, ctx, ch).await;
+            }
+        }
+        Err(e) => notice(&ui, e),
+    }
+}
+
+async fn load_admin(ui: Ui, ctx: Shared) {
+    let Some((api, _)) = get_api(&ctx) else { return };
+    let (stats, users, servers) =
+        tokio::join!(api.admin_stats(), api.admin_users(), api.admin_servers());
+    match (stats, users, servers) {
+        (Ok(st), Ok(us), Ok(sv)) => {
+            let _ = ui.upgrade_in_event_loop(move |ui| set_admin_lists(&ui, &st, &us, &sv));
+        }
+        (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => notice(&ui, e),
+    }
+}
+
+async fn admin_delete(ui: Ui, ctx: Shared, kind: i32, id: i64) {
+    let Some((api, _)) = get_api(&ctx) else { return };
+    let res = if kind == 1 {
+        api.admin_delete_user(id).await
+    } else {
+        api.admin_delete_server(id).await
+    };
+    match res {
+        Ok(()) => {
+            notice_ok(&ui, "Deleted".into());
+            load_admin(ui.clone(), ctx.clone()).await;
+            refresh_servers(&ui, &ctx).await;
+        }
+        Err(e) => notice(&ui, e),
+    }
+}
+
+async fn admin_reset(ui: Ui, ctx: Shared, id: i64, password: String) {
+    let Some((api, _)) = get_api(&ctx) else { return };
+    match api.admin_reset_password(id, &password).await {
+        Ok(()) => notice_ok(&ui, "Password reset".into()),
+        Err(e) => notice(&ui, e),
+    }
+}
+
 async fn do_logout(ui: Ui, ctx: Shared) {
     let api = {
         let mut c = ctx.lock().unwrap();
@@ -410,13 +571,12 @@ async fn do_logout(ui: Ui, ctx: Shared) {
     let _ = ui.upgrade_in_event_loop(|ui| {
         ui.set_screen(0);
         ui.set_in_chat(false);
+        ui.set_in_admin(false);
         ui.set_dialog(0);
         ui.set_selected_server(-1);
         ui.set_notice("".into());
-        ui.set_servers(ModelRc::new(VecModel::<ServerItem>::default()));
-        ui.set_channels(ModelRc::new(VecModel::<ChannelItem>::default()));
-        ui.set_members(ModelRc::new(VecModel::<MemberItem>::default()));
-        ui.set_messages(ModelRc::new(VecModel::<MessageItem>::default()));
+        ui.set_is_admin(false);
+        clear_models(&ui);
     });
 }
 
@@ -428,15 +588,29 @@ pub fn run() {
     let ctx: Shared = Arc::new(Mutex::new(Ctx::default()));
 
     let ui = AppWindow::new().expect("failed to create window");
-    ui.set_servers(ModelRc::new(VecModel::<ServerItem>::default()));
-    ui.set_channels(ModelRc::new(VecModel::<ChannelItem>::default()));
-    ui.set_members(ModelRc::new(VecModel::<MemberItem>::default()));
-    ui.set_messages(ModelRc::new(VecModel::<MessageItem>::default()));
+    clear_models(&ui);
+
+    // Hide the Android navigation buttons; re-applied every few seconds because the
+    // keyboard and some gestures can bring them back.
+    #[cfg(target_os = "android")]
+    let _immersive = {
+        let timer = slint::Timer::default();
+        timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_secs(3),
+            move || {
+                if let Some((vm, activity)) = ANDROID_PTRS.get() {
+                    let _ = android_ui::hide_system_ui(*vm as *mut _, *activity as *mut _);
+                }
+            },
+        );
+        timer
+    };
 
     // Login / register
     for register in [false, true] {
         let (weak, ctx, handle) = (ui.as_weak(), ctx.clone(), handle.clone());
-        let on = move |url: slint::SharedString, user: slint::SharedString, pass: slint::SharedString| {
+        let on = move |url: SharedString, user: SharedString, pass: SharedString| {
             if let Some(ui) = weak.upgrade() {
                 ui.set_busy(true);
                 ui.set_error_text("".into());
@@ -556,13 +730,58 @@ pub fn run() {
         });
     }
 
+    {
+        let (weak, ctx, handle) = (ui.as_weak(), ctx.clone(), handle.clone());
+        ui.on_save_profile(move |display, status, bio, color| {
+            handle.spawn(save_profile(
+                weak.clone(),
+                ctx.clone(),
+                display.to_string(),
+                status.to_string(),
+                bio.to_string(),
+                color as i64,
+            ));
+        });
+    }
+
+    {
+        let (weak, ctx, handle) = (ui.as_weak(), ctx.clone(), handle.clone());
+        ui.on_open_admin(move || {
+            handle.spawn(load_admin(weak.clone(), ctx.clone()));
+        });
+    }
+
+    {
+        let (weak, ctx, handle) = (ui.as_weak(), ctx.clone(), handle.clone());
+        ui.on_admin_delete(move |kind, id| {
+            handle.spawn(admin_delete(weak.clone(), ctx.clone(), kind, id as i64));
+        });
+    }
+
+    {
+        let (weak, ctx, handle) = (ui.as_weak(), ctx.clone(), handle.clone());
+        ui.on_admin_reset_password(move |id, password| {
+            handle.spawn(admin_reset(
+                weak.clone(),
+                ctx.clone(),
+                id as i64,
+                password.to_string(),
+            ));
+        });
+    }
+
     ui.run().expect("UI loop failed");
     drop(rt);
 }
 
+/// JVM and activity pointers, saved by `android_main` for the fullscreen helper.
+#[cfg(target_os = "android")]
+static ANDROID_PTRS: std::sync::OnceLock<(usize, usize)> = std::sync::OnceLock::new();
+
 #[cfg(target_os = "android")]
 #[no_mangle]
 fn android_main(app: slint::android::AndroidApp) {
+    let _ = ANDROID_PTRS.set((app.vm_as_ptr() as usize, app.activity_as_ptr() as usize));
     slint::android::init(app).unwrap();
     run();
 }

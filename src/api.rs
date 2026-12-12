@@ -5,10 +5,24 @@ use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::json;
 
+fn no_color() -> i64 {
+    -1
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct User {
     pub id: i64,
     pub username: String,
+    #[serde(default)]
+    pub display_name: String,
+    #[serde(default)]
+    pub bio: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default = "no_color")]
+    pub color: i64,
+    #[serde(default)]
+    pub is_admin: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -35,6 +49,14 @@ pub struct Channel {
 pub struct Member {
     pub id: i64,
     pub username: String,
+    #[serde(default)]
+    pub display_name: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub bio: String,
+    #[serde(default = "no_color")]
+    pub color: i64,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -42,8 +64,37 @@ pub struct Msg {
     pub id: i64,
     pub user_id: i64,
     pub username: String,
+    #[serde(default)]
+    pub display_name: String,
     pub content: String,
     pub created_at: i64,
+    #[serde(default = "no_color")]
+    pub color: i64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct AdminStats {
+    pub users: i64,
+    pub servers: i64,
+    pub channels: i64,
+    pub messages: i64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct AdminUser {
+    pub id: i64,
+    pub username: String,
+    pub display_name: String,
+    pub is_admin: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct AdminServer {
+    pub id: i64,
+    pub name: String,
+    pub owner: String,
+    pub members: i64,
+    pub invite_code: String,
 }
 
 #[derive(Clone)]
@@ -108,6 +159,12 @@ impl Api {
         }
     }
 
+    async fn send_ok(&self, req: RequestBuilder) -> Result<(), String> {
+        self.send::<serde_json::Value>(req).await.map(|_| ())
+    }
+
+    // ----- accounts & profile -----
+
     pub async fn register(&self, username: &str, password: &str) -> Result<AuthResp, String> {
         let req = self
             .http
@@ -125,9 +182,26 @@ impl Api {
     }
 
     pub async fn logout(&self) -> Result<(), String> {
-        let req = self.http.post(self.url("/logout"));
-        self.send::<serde_json::Value>(req).await.map(|_| ())
+        self.send_ok(self.http.post(self.url("/logout"))).await
     }
+
+    pub async fn update_profile(
+        &self,
+        display_name: &str,
+        status: &str,
+        bio: &str,
+        color: i64,
+    ) -> Result<User, String> {
+        let req = self.http.patch(self.url("/me")).json(&json!({
+            "display_name": display_name,
+            "status": status,
+            "bio": bio,
+            "color": color,
+        }));
+        self.send(req).await
+    }
+
+    // ----- servers -----
 
     pub async fn servers(&self) -> Result<Vec<Server>, String> {
         self.send(self.http.get(self.url("/servers"))).await
@@ -150,13 +224,13 @@ impl Api {
     }
 
     pub async fn delete_server(&self, id: i64) -> Result<(), String> {
-        let req = self.http.delete(self.url(&format!("/servers/{id}")));
-        self.send::<serde_json::Value>(req).await.map(|_| ())
+        self.send_ok(self.http.delete(self.url(&format!("/servers/{id}"))))
+            .await
     }
 
     pub async fn leave_server(&self, id: i64) -> Result<(), String> {
-        let req = self.http.post(self.url(&format!("/servers/{id}/leave")));
-        self.send::<serde_json::Value>(req).await.map(|_| ())
+        self.send_ok(self.http.post(self.url(&format!("/servers/{id}/leave"))))
+            .await
     }
 
     pub async fn channels(&self, server_id: i64) -> Result<Vec<Channel>, String> {
@@ -176,6 +250,8 @@ impl Api {
         self.send(self.http.get(self.url(&format!("/servers/{server_id}/members"))))
             .await
     }
+
+    // ----- messages -----
 
     /// `after = None` returns the latest 100 messages, `Some(id)` only newer ones.
     pub async fn messages(&self, channel_id: i64, after: Option<i64>) -> Result<Vec<Msg>, String> {
@@ -197,7 +273,39 @@ impl Api {
     }
 
     pub async fn delete_message(&self, id: i64) -> Result<(), String> {
-        let req = self.http.delete(self.url(&format!("/messages/{id}")));
-        self.send::<serde_json::Value>(req).await.map(|_| ())
+        self.send_ok(self.http.delete(self.url(&format!("/messages/{id}"))))
+            .await
+    }
+
+    // ----- owner panel -----
+
+    pub async fn admin_stats(&self) -> Result<AdminStats, String> {
+        self.send(self.http.get(self.url("/admin/stats"))).await
+    }
+
+    pub async fn admin_users(&self) -> Result<Vec<AdminUser>, String> {
+        self.send(self.http.get(self.url("/admin/users"))).await
+    }
+
+    pub async fn admin_servers(&self) -> Result<Vec<AdminServer>, String> {
+        self.send(self.http.get(self.url("/admin/servers"))).await
+    }
+
+    pub async fn admin_delete_user(&self, id: i64) -> Result<(), String> {
+        self.send_ok(self.http.delete(self.url(&format!("/admin/users/{id}"))))
+            .await
+    }
+
+    pub async fn admin_delete_server(&self, id: i64) -> Result<(), String> {
+        self.send_ok(self.http.delete(self.url(&format!("/admin/servers/{id}"))))
+            .await
+    }
+
+    pub async fn admin_reset_password(&self, id: i64, password: &str) -> Result<(), String> {
+        let req = self
+            .http
+            .post(self.url(&format!("/admin/users/{id}/password")))
+            .json(&json!({ "password": password }));
+        self.send_ok(req).await
     }
 }

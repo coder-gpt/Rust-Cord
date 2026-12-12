@@ -3,16 +3,20 @@
 A fan-made, Discord-style chat app written in Rust. It has its own accounts,
 servers and channels. It does not connect to Discord and is not affiliated with it.
 
-- `server/`  the backend (axum + SQLite): accounts, servers, invites, channels, messages
+- `server/`  the backend (axum + SQLite): accounts, profiles, servers, invites, channels, messages
 - `src/`, `ui/`  the app (Slint UI), builds for desktop and Android
 
 ## What it does
 
-- Create an account and log in (passwords are hashed with Argon2)
-- Home page with your servers, plus Create a server and Join a server
-- Server rail on the left, channel list, members list, invite codes
+- Accounts: usernames are lowercase with no spaces (letters, numbers, `_ . -`)
+- Profiles: display name (capitals and spaces allowed), status, about me, avatar color.
+  Tap **Edit** on the Home page. Tap a member in the member list to see their profile.
+- Home page, server rail, channel list, members list, invite codes
 - Owners can add channels and delete the server; members can leave
 - Text chat with avatars, timestamps, auto-scroll and deleting your own messages
+- Owner panel for the `pebble` account: stats, delete users, reset passwords, delete servers
+- On Android the app is fullscreen (status bar and navigation buttons hidden;
+  swipe from the screen edge to bring them back for a moment)
 - New messages arrive within about 1.5 seconds (polling)
 
 Not included yet: direct messages and friends, voice, images and files, reactions,
@@ -20,27 +24,21 @@ roles, real-time WebSockets, staying logged in after closing the app, push notif
 
 ## 1. Run the server
 
-You need the server running somewhere your phone can reach.
-
-In a GitHub Codespace (easiest):
-
     cd server
-    cargo run --release
+    PEBBLE_OWNER_PASSWORD='choose-a-strong-password' cargo run --release
 
-Then open the **Ports** tab, find port 3000, right-click it, set **Port Visibility**
-to **Public**, and copy its address (https://something-3000.app.github.dev).
-Keep the codespace running while you test. Your data lives in `server/pebble.db`.
+`PEBBLE_OWNER_PASSWORD` creates the owner account named `pebble` (or resets its
+password) every time the server starts. Nobody can register that name any other way.
+Log in to the app as `pebble` with that password to get the **Owner panel** button
+on the Home page.
 
-On your own computer:
+Other settings (environment variables): `PORT` (default 3000),
+`PEBBLE_DB` (default `pebble.db`).
 
-    cd server && cargo run --release
+Older databases are upgraded automatically on start (profile columns are added).
 
-and use `http://YOUR-LAN-IP:3000` in the app (phone and computer on the same Wi-Fi).
-
-Settings (environment variables): `PORT` (default 3000), `PEBBLE_DB` (default `pebble.db`).
-
-The server has no rate limiting and no TLS of its own. It is meant for testing
-with friends, not for the open internet as-is.
+The server has no rate limiting and no TLS of its own. Put it behind HTTPS
+(a Codespace public port or a Cloudflare tunnel) and treat it as a testing server.
 
 ## 2. Try the app on desktop first
 
@@ -52,14 +50,14 @@ Enter the server address, pick a username and password, and press Create account
 
 1. Push this folder to a GitHub repo.
 2. Open **Actions > Build APK > Run workflow**.
-3. Download the `slint-discord-apk` artifact when it finishes (a zip containing the APK).
+3. Download the `slint-discord-apk` artifact when it finishes (a zip containing Pebble.apk).
 
 The workflow only runs when you start it by hand. Commits never trigger it.
-The APK is debug-signed, fine for installing on your own phone.
+The APK is debug-signed, fine for installing on your own phone. Each build gets a new
+signing key, so uninstall the old version before installing a new one.
 
-## Using it
+## Updating
 
-- Log in with the server address, then tap **Create account**, or **Log in** next time.
-- The **+** button on the left creates or joins a server. Share the invite code
-  (server name > ... > invite code) with friends so they can join.
-- Tap a channel to open the chat. The back arrow returns to the channel list.
+- Changed anything in `server/`: stop the server (Ctrl+C), `git pull`, start it again.
+  Your data in `pebble.db` is kept. Any tunnel can stay running.
+- Changed only the app (`src/`, `ui/`): rebuild the APK. The server keeps running.
